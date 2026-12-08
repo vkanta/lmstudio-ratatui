@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use lmsudio::api::{ChatEvent, ChatMessage, ChatRequest, LmStudioClient, LmsApi, Role};
+use lmstudio_ratatui::api::{ChatEvent, ChatMessage, ChatRequest, LmStudioClient, LmsApi, Role};
 
 /// A minimal single-threaded HTTP/1.1 server for tests.
 struct FakeServer {

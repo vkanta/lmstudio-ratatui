@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lmsudio::api::{ChatEvent, ChatMessage, ChatRequest, LmStudioClient, LmsApi, Role};
+use lmstudio_ratatui::api::{ChatEvent, ChatMessage, ChatRequest, LmStudioClient, LmsApi, Role};
 
 fn client() -> Option<LmStudioClient> {
     let url = std::env::var("LMSTER_URL").ok()?;
@@ -44,7 +44,7 @@ fn runs_one_token_completion() {
     let req = ChatRequest {
         model,
         messages: vec![ChatMessage::new(Role::User, "Say OK.")],
-        settings: lmsudio::api::GenerationSettings {
+        settings: lmstudio_ratatui::api::GenerationSettings {
             max_tokens: 8,
             ..Default::default()
         },

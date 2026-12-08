@@ -1,9 +1,18 @@
 [package]
-name = "lmsudio"
+name = "lmstudio-ratatui"
 version = "0.1.0"
 edition = "2021"
 description = "A ratatui TUI clone of the LM Studio interface for remote LM Studio-compatible servers"
 license = "Apache-2.0"
+
+[lib]
+name = "lmstudio_ratatui"
+path = "src/lib.rs"
+
+# The user-facing CLI stays `lmsudio`.
+[[bin]]
+name = "lmsudio"
+path = "src/main.rs"
 
 [dependencies]
 ratatui = "0.29"

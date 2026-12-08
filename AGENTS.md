@@ -14,7 +14,7 @@ This is a recovery mechanism: if the agent loses its connection to the local llm
 
 - `DESIGN.md` — architecture, surveyed remote-server API surface, UI spec, testing plan.
 - `README.md` — usage, CLI flags, keybindings.
-- `src/` — library crate (`lmsudio`): `api/` (backends), `worker.rs` (API thread), `app.rs` (state machine), `ui/` (ratatui views), `config.rs`, `params.rs`.
+- `src/` — library crate (`lmstudio-ratatui`, binary stays `lmsudio`): `api/` (backends), `worker.rs` (API thread), `app.rs` (state machine), `ui/` (ratatui views), `config.rs`, `params.rs`.
 - `tests/` — `fake_server.rs` (TCP fixture integration tests), `live.rs` (gated by `LMSTER_URL`).
 
 ## Verification before declaring done

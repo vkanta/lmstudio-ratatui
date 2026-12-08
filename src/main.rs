@@ -12,11 +12,11 @@ use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use lmsudio::api::{LmsApi, LmStudioClient, MockServer};
-use lmsudio::app::App;
-use lmsudio::config::Config;
-use lmsudio::ui;
-use lmsudio::worker::{self, Command};
+use lmstudio_ratatui::api::{LmsApi, LmStudioClient, MockServer};
+use lmstudio_ratatui::app::App;
+use lmstudio_ratatui::config::Config;
+use lmstudio_ratatui::ui;
+use lmstudio_ratatui::worker::{self, Command};
 
 struct Args {
     url: Option<String>,
