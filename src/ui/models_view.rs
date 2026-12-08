@@ -111,17 +111,30 @@ fn model_line(m: &crate::api::ModelInfo, selected: bool, app: &App) -> ListItem<
     ListItem::new(line)
 }
 
-pub fn render_load_modal(frame: &mut Frame, area: Rect, input: &str) {
-    let popup = centered_rect(60, 5, area);
+pub fn render_load_modal(frame: &mut Frame, area: Rect, input: &str, ctx_input: &str, edit_ctx: bool) {
+    let popup = centered_rect(62, 7, area);
     frame.render_widget(Clear, popup);
+
+    let id_style = if edit_ctx { Style::new().fg(DIM) } else { Style::new() };
+    let ctx_style = if edit_ctx { Style::new() } else { Style::new().fg(DIM) };
+    let cursor = || Span::styled("█", Style::new().bg(ACCENT));
+
     let text = vec![
         Line::from(vec![
-            Span::styled(" model id/path ", Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled(input.to_string(), Style::new()),
-            Span::styled("█", Style::new().bg(ACCENT)),
+            Span::styled(" model id/path ", Style::new().fg(ACCENT)),
+            Span::styled(input.to_string(), id_style),
+            if edit_ctx { Span::raw("") } else { cursor() },
+        ]),
+        Line::from(vec![
+            Span::styled(" context length ", Style::new().fg(ACCENT)),
+            Span::styled(
+                if ctx_input.is_empty() { "(default)".to_string() } else { ctx_input.to_string() },
+                ctx_style,
+            ),
+            if edit_ctx { cursor() } else { Span::raw("") },
         ]),
         Line::from(Span::styled(
-            " Enter load · Esc cancel (requires server support for remote loading)",
+            " Tab switch field · Enter load · Esc cancel",
             Style::new().fg(DIM),
         )),
     ];

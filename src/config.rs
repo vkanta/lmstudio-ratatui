@@ -1,11 +1,13 @@
-//! JSON config file: server URL, optional API key and default generation settings.
+//! JSON config file: server URL, optional API key, default generation settings
+//! and per-model overrides (generation params + load options like context length).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::GenerationSettings;
+use crate::api::{GenerationSettings, LoadOptions};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,6 +15,12 @@ pub struct Config {
     pub base_url: String,
     pub api_key: Option<String>,
     pub settings: GenerationSettings,
+    /// Per-model generation parameters, keyed by model id. Applied when the
+    /// model becomes the active chat model; written on save.
+    pub model_profiles: BTreeMap<String, GenerationSettings>,
+    /// Per-model load options (e.g. context length), keyed by model id.
+    /// Pre-filled into the load modal and sent with load requests.
+    pub load_configs: BTreeMap<String, LoadOptions>,
 }
 
 impl Default for Config {
@@ -21,11 +29,20 @@ impl Default for Config {
             base_url: "http://127.0.0.1:1234".into(),
             api_key: None,
             settings: GenerationSettings::default(),
+            model_profiles: BTreeMap::new(),
+            load_configs: BTreeMap::new(),
         }
     }
 }
 
 impl Config {
+    pub fn with_base_url(base_url: impl Into<String>) -> Self {
+        Config {
+            base_url: base_url.into(),
+            ..Default::default()
+        }
+    }
+
     /// Default on-disk location: `$XDG_CONFIG_HOME/lmstudio-ratatui/config.json` or
     /// `~/.config/lmstudio-ratatui/config.json`.
     pub fn default_path() -> PathBuf {

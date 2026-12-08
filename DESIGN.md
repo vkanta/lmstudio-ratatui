@@ -23,24 +23,43 @@ Non-goals (v1)
 - MCP tooling, embeddings playground UI, prompt presets management.
 - TLS client certificates / mTLS (plain HTTP + optional bearer token only).
 
-## 2. Surveyed API surface (probed against the live instance)
+## Endpoints surveyed (verified against the live instance + official LM Studio docs)
+
+### REST API v0 (rich model info; what this TUI lists models from)
 
 | Endpoint | Method | Result on target | Notes |
 |---|---|---|---|
-| `/api/v0/models` | GET | ✅ | LM Studio-style list: `id`, `type` (`vlm`/`embeddings`), `publisher`, `arch`, `compatibility_type`, `quantization`, `state` (`loaded`/`not-loaded`), `max_context_length`, `loaded_context_length`, `capabilities[]` |
-| `/api/v0/models/{id}` | GET | ✅ | Single model detail, same shape |
+| `/api/v0/models` | GET | ✅ | `id`, `type` (`vlm`/`embeddings`), `publisher`, `arch`, `compatibility_type`, `quantization`, `state` (`loaded`/`not-loaded`), `max_context_length`, `loaded_context_length`, `capabilities[]` |
 | `/v1/models` | GET | ✅ | OpenAI-style list (ids only) — used as fallback |
-| `/v1/chat/completions` | POST | ✅ | OpenAI-compatible; **SSE streaming works**; deltas carry `content` and/or `reasoning_content`; non-stream responses include `usage` (+`completion_tokens_details.reasoning_tokens`) |
-| `/api/v0/chat/completions` | POST | ✅ | Same shape as `/v1/...` (kept as fallback) |
-| `/v1/completions`, `/v1/embeddings` | POST | ✅ | Not used in v1 UI beyond existence check |
-| Sampling params (`temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `max_tokens`) | per-request body | ✅ accepted (HTTP 200) | This is how the Parameters view applies settings: **per request**, exactly like LM Studio's default config |
-| `/api/v0/models/load`, `/api/v0/models/unload` | POST | ❌ not exposed by this build | Client still implements them per the official LM Studio API; UI surfaces a clear "not supported by this server" notice instead of failing silently |
-| `/health`, `/props`, presets, log stream | — | ❌ | Not present on this build |
+
+### REST API v1 (model management + load config; verified 2026-02 per lmstudio.ai/docs/developer/rest/*)
+
+| Endpoint | Method | Result on target | Notes |
+|---|---|---|---|
+| `/api/v1/models/load` | POST | ✅ **works** | body `{model, context_length?, eval_batch_size?, flash_attention?, num_experts?, offload_kv_cache_to_gpu?, echo_load_config?}`; response `{type, instance_id, load_time_seconds, status, load_config?}`. Verified: loaded `qwen3.8` with `context_length=4096`. |
+| `/api/v1/models/unload` | POST | ✅ **works** | body `{instance_id}` (NOT `model`). Verified round-trip load→unload. |
+| `/api/v1/models` | GET | ✅ | rich list: `models[]` with `key`, `display_name`, `architecture`, `quantization{name,bits_per_weight}`, `size_bytes`, `loaded_instances[{id, config{context_length,…}}]`, `max_context_length`, `capabilities{vision,reasoning,…}` |
+| `/api/v0/models/load`, `/api/v0/models/unload` | POST | ❌ not exposed by this build | client falls back v1 → v0 automatically |
+
+### Chat (OpenAI-compatible)
+
+| Endpoint | Method | Result on target | Notes |
+|---|---|---|---|
+| `/v1/chat/completions` | POST | ✅ | SSE streaming; deltas carry `content` and/or `reasoning_content`; usage incl. `completion_tokens_details.reasoning_tokens` |
+| sampling params per request body | — | ✅ accepted | how the Params view applies settings (temperature, top_p, …) |
 
 Server quirks handled by the client:
-- Unknown endpoints answer **HTTP 200** with body `{"error": "Unexpected endpoint or method. (...)"}`.
-  → every response is scanned for an `error` field, not just non-2xx statuses.
+- Unknown endpoints answer **HTTP 200** with `{"error": "Unexpected endpoint or method. (...)"}`
+  → every response is scanned for an `error` field (string form).
+- v1 API errors are objects: `{"error":{"message","type","code"}}` → `extract_error_message` handles both shapes; real errors are NOT retried on the fallback route (only "route missing" triggers fallback).
 - Streaming deltas may contain *only* `reasoning_content` (thinking phase) before real content.
+
+### Per-model state (client-side, persisted in config)
+
+- `model_profiles`: generation parameters per model id; applied when a model becomes
+  the active chat model (Enter), written on save (Ctrl+S / `s`).
+- `load_configs`: load options (context length) per model id; pre-fills the load modal,
+  sent with `/api/v1/models/load`, persisted on save.
 
 ## 3. Architecture
 

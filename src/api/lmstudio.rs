@@ -2,8 +2,9 @@
 //!
 //! Endpoints (verified against the live target during design — see DESIGN.md §2):
 //! - `GET  /api/v0/models`            rich model list (fallback: `GET /v1/models`)
-//! - `POST /api/v0/models/load`       official LM Studio route; may be absent on some builds
-//! - `POST /api/v0/models/unload`     ditto
+//! - `POST /api/v1/models/load`       LM Studio v1 load route; body `{model, context_length?, ...}`
+//! - `POST /api/v0/models/load`       older servers (no load-config support)
+//! - `POST /api/v1/models/unload`     body `{instance_id}`
 //! - `POST /v1/chat/completions`      OpenAI-compatible, SSE streaming with `reasoning_content`
 //!
 //! Quirk handled here: unknown endpoints answer HTTP 200 with an
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use reqwest::blocking::Client;
 use serde_json::Value;
 
-use super::{ApiError, ChatEvent, ChatRequest, LmsApi, ModelInfo, Usage};
+use super::{ApiError, ChatEvent, ChatRequest, LmsApi, LoadOptions, ModelInfo, Usage};
 
 pub struct LmStudioClient {
     http: Client,
@@ -54,12 +55,13 @@ impl LmStudioClient {
     }
 
     /// Parse a response body, treating the LM Studio "HTTP 200 + error field"
-    /// quirk as an application error.
+    /// quirk as an application error. The `error` field may be a plain string
+    /// (v0 servers) or an object with a `message` (v1 API).
     fn decode(status: u16, text: &str) -> Result<Value, ApiError> {
         let value: Value = serde_json::from_str(text)
             .map_err(|e| ApiError::Parse(format!("HTTP {status}: {e}; body: {}", truncate(text))))?;
-        if let Some(err) = value.get("error").and_then(Value::as_str) {
-            return Err(ApiError::Server(friendly_server_error(err)));
+        if let Some(err) = extract_error_message(&value) {
+            return Err(ApiError::Server(friendly_server_error(&err)));
         }
         if !(200..300).contains(&status) {
             return Err(ApiError::Server(format!(
@@ -109,8 +111,8 @@ impl LmStudioClient {
     fn parse_sse_chunk(payload: &str) -> Result<Option<ChatEvent>, ApiError> {
         let value: Value = serde_json::from_str(payload)
             .map_err(|e| ApiError::Parse(format!("bad SSE chunk: {e}: {}", truncate(payload))))?;
-        if let Some(err) = value.get("error").and_then(Value::as_str) {
-            return Err(ApiError::Server(friendly_server_error(err)));
+        if let Some(err) = extract_error_message(&value) {
+            return Err(ApiError::Server(friendly_server_error(&err)));
         }
         let choice = value
             .get("choices")
@@ -157,17 +159,53 @@ impl LmStudioClient {
         })
     }
 
-    /// Try the official LM Studio management routes; map "not exposed" to a
-    /// user-actionable message.
-    fn model_action(&self, route: &str, id: &str) -> Result<(), ApiError> {
-        let body = serde_json::json!({
-            "identifier": id,
-            "id": id,
-            "model_key": id,
-        });
-        self.post_json(route, body)?;
-        Ok(())
+    /// Try the v1 route first (supports load config), then fall back to the
+    /// older v0 route; map "not exposed anywhere" to an actionable message.
+    fn model_action(&self, id: &str, opts: Option<&LoadOptions>) -> Result<(), ApiError> {
+        // Build candidate routes in priority order. Load carries config on v1
+        // only (v0 bodies ignore unknown fields anyway, but keep it clean).
+        let candidates: [(&str, Value); 2] = match opts {
+            Some(o) => [
+                ("/api/v1/models/load", o.to_body(id)),
+                ("/api/v0/models/load", legacy_identifier_body(id)),
+            ],
+            None => [
+                (
+                    "/api/v1/models/unload",
+                    serde_json::json!({ "instance_id": id }),
+                ),
+                ("/api/v0/models/unload", legacy_identifier_body(id)),
+            ],
+        };
+
+        let mut last_err: Option<ApiError> = None;
+        for (route, body) in candidates {
+            match self.post_json(route, body.clone()) {
+                Ok(_) => return Ok(()),
+                Err(e) => {
+                    // "Unexpected endpoint" means this server build lacks the
+                    // route — try the next one. Anything else is a real failure.
+                    let msg = e.to_string();
+                    if msg.contains("does not expose") || msg.contains("Unexpected endpoint") {
+                        last_err = Some(e);
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| ApiError::Server(
+            "this server does not expose model load/unload".into(),
+        )))
     }
+}
+
+fn legacy_identifier_body(id: &str) -> Value {
+    serde_json::json!({
+        "identifier": id,
+        "id": id,
+        "model_key": id,
+    })
 }
 
 impl LmsApi for LmStudioClient {
@@ -193,12 +231,12 @@ impl LmsApi for LmStudioClient {
         }
     }
 
-    fn load_model(&self, id: &str) -> Result<(), ApiError> {
-        self.model_action("/api/v0/models/load", id)
+    fn load_model(&self, id: &str, opts: &LoadOptions) -> Result<(), ApiError> {
+        self.model_action(id, Some(opts))
     }
 
     fn unload_model(&self, id: &str) -> Result<(), ApiError> {
-        self.model_action("/api/v0/models/unload", id)
+        self.model_action(id, None)
     }
 
     fn chat_stream(
@@ -293,6 +331,24 @@ fn normalize_base(base_url: &str) -> Result<String, ApiError> {
         return Err(ApiError::Io(format!("unsupported URL: {base_url}")));
     }
     Ok(with_scheme)
+}
+
+/// Pull an error message out of a response body: the `error` field may be a
+/// plain string (v0 quirk) or an object with a `message` (v1 API).
+fn extract_error_message(value: &Value) -> Option<String> {
+    let err = value.get("error")?;
+    if let Some(s) = err.as_str() {
+        return Some(s.to_string());
+    }
+    if let Some(obj) = err.as_object() {
+        // Prefer the human message, fall back to type/code.
+        for key in ["message", "type", "code"] {
+            if let Some(v) = obj.get(key).and_then(Value::as_str) {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn friendly_server_error(raw: &str) -> String {

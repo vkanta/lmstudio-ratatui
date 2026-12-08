@@ -244,9 +244,74 @@ fn detects_http_200_error_body_quirk() {
     let server = FakeServer::start(Routes::default());
     let client = LmStudioClient::new(&server.url(), None).unwrap();
 
-    let err = client.load_model("qwen4").unwrap_err();
+    let err = client.load_model("qwen4", &Default::default()).unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("does not expose"), "unexpected message: {msg}");
+}
+
+#[test]
+fn load_prefers_v1_route_with_context_length() {
+    let routes = Routes {
+        responses: vec![(
+            "/api/v1/models/load",
+            200,
+            "application/json",
+            r#"{"type":"llm","instance_id":"qwen3.8","load_time_seconds":1.2,"status":"loaded"}"#.to_string(),
+        )],
+        ..Default::default()
+    };
+    let server = FakeServer::start(routes.clone());
+    let client = LmStudioClient::new(&server.url(), None).unwrap();
+
+    client
+        .load_model("qwen3.8", &lmstudio_ratatui::api::LoadOptions { context_length: Some(4096) })
+        .unwrap();
+    assert!(routes.seen.lock().unwrap().contains(&"POST /api/v1/models/load".to_string()));
+    // v0 must NOT be tried once v1 succeeds.
+    assert!(!routes.seen.lock().unwrap().iter().any(|r| r.contains("/api/v0/")));
+}
+
+#[test]
+fn unload_falls_back_to_v0_when_v1_missing() {
+    let routes = Routes {
+        responses: vec![(
+            "/api/v0/models/unload",
+            200,
+            "application/json",
+            "{}".to_string(),
+        )],
+        ..Default::default()
+    };
+    let server = FakeServer::start(routes.clone());
+    let client = LmStudioClient::new(&server.url(), None).unwrap();
+
+    client.unload_model("qwen4").unwrap();
+    let seen = routes.seen.lock().unwrap().clone();
+    assert!(seen.contains(&"POST /api/v1/models/unload".to_string()));
+    assert!(seen.contains(&"POST /api/v0/models/unload".to_string()));
+}
+
+#[test]
+fn real_server_error_is_not_retried_on_fallback() {
+    // v1 exists but rejects the request (e.g. missing field): that error must
+    // surface directly instead of being masked by a v0 attempt.
+    let routes = Routes {
+        responses: vec![(
+            "/api/v1/models/unload",
+            200,
+            "application/json",
+            r#"{"error":{"message":"Missing required field 'instance_id'","type":"invalid_request"}}"#
+                .to_string(),
+        )],
+        ..Default::default()
+    };
+    let server = FakeServer::start(routes.clone());
+    let client = LmStudioClient::new(&server.url(), None).unwrap();
+
+    let err = client.unload_model("qwen4").unwrap_err();
+    assert!(err.to_string().contains("Missing required field"), "{err}");
+    // Only the v1 route was tried.
+    assert!(!routes.seen.lock().unwrap().iter().any(|r| r.contains("/api/v0/")));
 }
 
 #[test]

@@ -38,7 +38,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     match &app.modal {
         Modal::Help => render_help(frame, area),
-        Modal::LoadModel { input } => models_view::render_load_modal(frame, area, input),
+        Modal::LoadModel { input, ctx_input, edit_ctx } => {
+            models_view::render_load_modal(frame, area, input, ctx_input, *edit_ctx)
+        }
         Modal::UnloadConfirm { target } => models_view::render_unload_confirm(frame, area, target),
         Modal::ParamEdit { field, input } => params_view::render_edit_modal(frame, area, *field, input),
         Modal::None => {}
@@ -170,13 +172,13 @@ fn render_help(frame: &mut Frame, area: Rect) {
     lines.push(Line::from(vec![key("1 / 2 / 3"), desc("switch view (Tab cycles)")]));
     lines.push(Line::from(vec![key("?"), desc("toggle this help")]));
     lines.push(Line::from(vec![key("Esc"), desc("close overlay · cancel generation · clear input")]));
-    lines.push(Line::from(vec![key("Ctrl+S"), desc("save parameter defaults to config")]));
+    lines.push(Line::from(vec![key("Ctrl+S"), desc("save defaults + active model's profile")]));
     lines.push(Line::from(vec![key("Ctrl+C"), desc("cancel generation, else quit")]));
     lines.push(Line::from(""));
     lines.push(heading("Models"));
     lines.push(Line::from(vec![key("↑/↓"), desc("select model")]));
-    lines.push(Line::from(vec![key("Enter"), desc("use selected model for chat")]));
-    lines.push(Line::from(vec![key("l"), desc("load a model (id or path)")]));
+    lines.push(Line::from(vec![key("Enter"), desc("use for chat (applies its saved profile)")]));
+    lines.push(Line::from(vec![key("l"), desc("load a model (+ optional context length)")]));
     lines.push(Line::from(vec![key("u"), desc("unload selected model")]));
     lines.push(Line::from(vec![key("r"), desc("refresh model list")]));
     lines.push(Line::from(""));

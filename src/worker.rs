@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::api::{ChatRequest, LmsApi, ModelInfo, Usage};
+use crate::api::{ChatRequest, LmsApi, LoadOptions, ModelInfo, Usage};
 
 /// UI → worker.
 #[derive(Debug)]
@@ -16,7 +16,7 @@ pub enum Command {
     Chat(ChatRequest),
     /// Abort the in-flight generation (if any).
     Cancel,
-    LoadModel(String),
+    LoadModel { id: String, opts: LoadOptions },
     UnloadModel(String),
     Shutdown,
 }
@@ -97,8 +97,8 @@ fn handle_command(
                 let _ = ev_tx.send(Event::Notice("cancelling generation…".into()));
             }
         }
-        Command::LoadModel(id) => {
-            let result = backend.load_model(id);
+        Command::LoadModel { id, opts } => {
+            let result = backend.load_model(id, opts);
             match result {
                 Ok(()) => {
                     let _ = ev_tx.send(Event::Notice(format!("loaded {id}")));
@@ -214,7 +214,7 @@ mod tests {
     fn worker_reports_models_and_notices_for_load() {
         let (tx, rx, _join) = spawn(Arc::new(MockServer::new()));
         tx.send(Command::Refresh).unwrap();
-        tx.send(Command::LoadModel("qwen3.8".into())).unwrap();
+        tx.send(Command::LoadModel { id: "qwen3.8".into(), opts: Default::default() }).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut saw_models = false;
         let mut saw_notice = false;

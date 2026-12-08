@@ -13,20 +13,29 @@ use crate::ui::{centered_rect, humanize_count, ACCENT, DIM, OK, WARN};
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).split(area);
 
-    // Context-length info row (read-only on servers without a load-time override API).
+    // Context-length info row: shows the loaded model's context; loading a new
+    // model (l) lets you choose the context length.
     let ctx_line = match app
         .resolve_active_model()
         .and_then(|id| app.models.iter().find(|m| m.id == id))
     {
         Some(m) => match m.loaded_context_length.or(m.max_context_length) {
             Some(ctx) => format!(
-                " context: {} tokens ({}) — fixed at model load time on this server",
+                " context: {} tokens ({}) — change it when loading (Models view, l)",
                 humanize_count(ctx),
                 m.id
             ),
             None => format!(" context: unknown for {}", m.id),
         },
         None => " no chat model loaded".to_string(),
+    };
+
+    // Which profile the current settings belong to.
+    let profile_line = match app.resolve_active_model() {
+        Some(id) if app.model_profiles.contains_key(&id) => format!(
+            " parameters: saved profile for {id} (Ctrl+S updates it)"
+        ),
+        _ => " parameters: global defaults (saved per active model with Ctrl+S)".to_string(),
     };
 
     let mut items = Vec::new();
@@ -71,8 +80,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::new().fg(DIM))
-                .title(" generation parameters (sent with every request) ")
-                .title_bottom(Line::from(ctx_line).style(Style::new().fg(DIM))),
+                .title(" generation parameters (sent with every request) "),
         ),
         chunks[0],
     );
@@ -84,10 +92,8 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(help, Style::new().fg(DIM))),
-            Line::from(Span::styled(
-                " s / Ctrl+S save as defaults · changes apply to the next message",
-                Style::new().fg(DIM),
-            )),
+            Line::from(Span::styled(profile_line, Style::new().fg(DIM))),
+            Line::from(Span::styled(ctx_line, Style::new().fg(DIM))),
         ]),
         chunks[1],
     );

@@ -50,11 +50,61 @@ impl View {
 pub enum Modal {
     None,
     Help,
-    /// Text input for a model id/path to load.
-    LoadModel { input: String },
+    /// Two-line text input: model id/path + optional context length.
+    LoadModel {
+        input: String,
+        ctx_input: String,
+        /// true while editing the context-length line.
+        edit_ctx: bool,
+    },
     UnloadConfirm { target: String },
     /// Numeric edit of one parameter field.
     ParamEdit { field: ParamField, input: String },
+}
+
+impl Modal {
+    fn edit_ctx(&self) -> bool {
+        matches!(self, Modal::LoadModel { edit_ctx: true, .. })
+    }
+    /// (id, ctx) buffers of the load modal; empty otherwise.
+    fn submit_parts(&self) -> (&str, &str) {
+        match self {
+            Modal::LoadModel { input, ctx_input, .. } => (input, ctx_input),
+            _ => ("", ""),
+        }
+    }
+    fn set_edit_ctx(&mut self, v: bool) {
+        if let Modal::LoadModel { edit_ctx, .. } = self {
+            *edit_ctx = v;
+        }
+    }
+    fn push_active(&mut self, c: char) {
+        if let Modal::LoadModel { input, ctx_input, edit_ctx } = self {
+            if *edit_ctx {
+                ctx_input.push(c);
+            } else {
+                input.push(c);
+            }
+        }
+    }
+    fn pop_active(&mut self) {
+        if let Modal::LoadModel { input, ctx_input, edit_ctx } = self {
+            if *edit_ctx {
+                ctx_input.pop();
+            } else {
+                input.pop();
+            }
+        }
+    }
+}
+
+/// Parse a context-length entry; empty/whitespace means "server default".
+fn parse_ctx(s: &str) -> Option<u64> {
+    if s.is_empty() {
+        None
+    } else {
+        s.parse::<u64>().ok().filter(|v| *v > 0)
+    }
 }
 
 #[derive(Default)]
@@ -90,6 +140,10 @@ pub struct App {
     /// Tokens/second of the most recent completed generation (completion tokens).
     pub last_rate: Option<f64>,
     pub param_selected: usize,
+    /// Per-model generation parameter profiles (persisted in config).
+    pub model_profiles: std::collections::BTreeMap<String, GenerationSettings>,
+    /// Per-model load options remembered from the last load request.
+    pub load_configs: std::collections::BTreeMap<String, crate::api::LoadOptions>,
     /// True between GenStarted and ChatDone/ChatFail.
     pub generating: bool,
     pub should_quit: bool,
@@ -114,6 +168,8 @@ impl App {
             notice: None,
             settings: config.settings,
             saved_settings: config.settings,
+            model_profiles: config.model_profiles.clone(),
+            load_configs: config.load_configs.clone(),
             chat: ChatState::default(),
             last_usage: None,
             last_rate: None,
@@ -364,8 +420,52 @@ impl App {
     }
 
     fn handle_modal_key(&mut self, key: crossterm::event::KeyEvent) {
+        // The load modal edits its buffers in place; other modals are taken out.
+        if matches!(self.modal, Modal::LoadModel { .. }) {
+            let mut load = std::mem::replace(&mut self.modal, Modal::None);
+            // Whether to keep the modal open after handling this key.
+            let mut keep = true;
+            match key.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down if !load.edit_ctx() => load.set_edit_ctx(true),
+                KeyCode::BackTab | KeyCode::Up if load.edit_ctx() => load.set_edit_ctx(false),
+                KeyCode::Enter => {
+                    keep = false;
+                    let (id, ctx) = load.submit_parts();
+                    let id = id.trim().to_string();
+                    if !id.is_empty() {
+                        let ctx_raw = ctx.trim();
+                        let parsed = parse_ctx(ctx_raw);
+                        if !ctx_raw.is_empty() && parsed.is_none() {
+                            self.push_notice(format!("ignoring invalid context length: {ctx_raw}"));
+                        }
+                        let opts = crate::api::LoadOptions { context_length: parsed };
+                        // Remember for next time; persisted by save_config.
+                        if opts.context_length.is_some() {
+                            self.load_configs.insert(id.clone(), opts);
+                        }
+                        let _ = self.cmd_tx.send(Command::LoadModel { id: id.clone(), opts });
+                        match parsed {
+                            Some(c) => self.push_notice(format!("loading {id} with context length {c}\u{2026}")),
+                            None => self.push_notice(format!("loading {id}\u{2026}")),
+                        }
+                    }
+                }
+                KeyCode::Backspace => load.pop_active(),
+                // Non-digits are swallowed on the context line (modal stays open).
+                KeyCode::Char(c) if !load.edit_ctx() || c.is_ascii_digit() => load.push_active(c),
+                _ => {}
+            }
+            if keep {
+                self.modal = load;
+            }
+            return;
+        }
+
         let modal = std::mem::replace(&mut self.modal, Modal::None);
         match modal {
+            // Handled above (in-place editing); unreachable here.
+            Modal::LoadModel { .. } => {}
             Modal::Help => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')) {
                     // closed
@@ -373,19 +473,6 @@ impl App {
                     self.modal = Modal::Help; // swallow other keys
                 }
             }
-            Modal::LoadModel { mut input } => match key.code {
-                KeyCode::Esc => {}
-                KeyCode::Enter => {
-                    let id = input.trim().to_string();
-                    if !id.is_empty() {
-                        let _ = self.cmd_tx.send(Command::LoadModel(id.clone()));
-                        self.push_notice(format!("loading {id}…"));
-                    }
-                }
-                KeyCode::Backspace => { input.pop(); }
-                KeyCode::Char(c) => input.push(c),
-                _ => {}
-            },
             Modal::UnloadConfirm { target } => match key.code {
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {}
                 KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -437,14 +524,31 @@ impl App {
                     if m.can_serve_chat() {
                         let id = m.id.clone();
                         self.active_model = Some(id.clone());
-                        self.push_notice(format!("{id} is now the chat model"));
+                        // Apply the model's saved parameter profile, if any.
+                        match self.model_profiles.get(&id) {
+                            Some(profile) => {
+                                self.settings = *profile;
+                                self.saved_settings = *profile;
+                                self.push_notice(format!("{id} is now the chat model (saved profile applied)"));
+                            }
+                            None => {
+                                self.push_notice(format!("{id} is now the chat model"));
+                            }
+                        }
                     } else {
                         self.push_notice(format!("{} cannot serve chat", m.id));
                     }
                 }
             }
             KeyCode::Char('l') => {
-                self.modal = Modal::LoadModel { input: String::new() };
+                // Pre-fill the context line with any remembered load config.
+                let ctx = self
+                    .selected_model_info()
+                    .and_then(|m| self.load_configs.get(&m.id))
+                    .and_then(|o| o.context_length)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default();
+                self.modal = Modal::LoadModel { input: String::new(), ctx_input: ctx, edit_ctx: false };
             }
             KeyCode::Char('u') => {
                 if let Some(m) = self.selected_model_info().filter(|m| m.is_loaded()) {
@@ -516,15 +620,26 @@ impl App {
     }
 
     fn save_config(&mut self) {
+        // Snapshot the current settings as this model's profile too.
+        if let Some(model) = self.resolve_active_model() {
+            self.model_profiles.insert(model, self.settings);
+        }
         let cfg = Config {
             base_url: self.base_url.clone(),
             settings: self.settings,
+            model_profiles: self.model_profiles.clone(),
+            load_configs: self.load_configs.clone(),
             ..Default::default()
         };
         match cfg.save_to(&self.config_path) {
             Ok(()) => {
                 self.saved_settings = self.settings;
-                self.push_notice(format!("saved defaults to {}", self.config_path.display()));
+                let extra = if self.resolve_active_model().is_some() {
+                    " (incl. per-model profile)"
+                } else {
+                    ""
+                };
+                self.push_notice(format!("saved defaults to {}{extra}", self.config_path.display()));
             }
             Err(e) => self.push_notice(format!("could not save config: {e}")),
         }
@@ -614,5 +729,133 @@ impl ModelInfo {
     /// (state "unknown" is treated as usable).
     pub fn can_serve_chat(&self) -> bool {
         self.is_chat_capable() && self.state != "not-loaded"
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        }
+    }
+
+    fn app_with(config: Config) -> (App, std::sync::mpsc::Receiver<Command>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = App::new(tx, &config, "test".into(), false, config_path_tmp());
+        (app, rx)
+    }
+
+    fn config_path_tmp() -> PathBuf {
+        std::env::temp_dir().join(format!("lmsudio-app-test-{}.json", std::process::id()))
+    }
+
+    fn sample_models() -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: "qwen4".into(),
+            model_type: "llm".into(),
+            publisher: String::new(),
+            arch: String::new(),
+            compatibility_type: String::new(),
+            quantization: String::new(),
+            state: "loaded".into(),
+            max_context_length: Some(262_144),
+            loaded_context_length: Some(8192),
+            capabilities: vec![],
+            display_name: None,
+            size_bytes: None,
+        }]
+    }
+
+    #[test]
+    fn load_modal_edits_two_fields_and_emits_command() {
+        let (mut app, rx) = app_with(Config::default());
+        app.models = sample_models();
+        app.handle_key(key(KeyCode::Char('l')));
+        assert!(matches!(app.modal, Modal::LoadModel { .. }));
+
+        for c in "qwen3.8".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+        app.handle_key(key(KeyCode::Tab)); // -> context line
+        app.handle_key(key(KeyCode::Char('a'))); // swallowed (non-digit)
+        for c in "4096".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+
+        match rx.try_recv().unwrap() {
+            Command::LoadModel { id, opts } => {
+                assert_eq!(id, "qwen3.8");
+                assert_eq!(opts.context_length, Some(4096));
+            }
+            other => panic!("unexpected command {other:?}"),
+        }
+        // Remembered for next time.
+        assert_eq!(app.load_configs["qwen3.8"].context_length, Some(4096));
+    }
+
+    #[test]
+    fn load_modal_prefills_remembered_context() {
+        let (mut app, _rx) = app_with(Config::default());
+        app.models = sample_models();
+        app.load_configs
+            .insert("qwen4".into(), crate::api::LoadOptions { context_length: Some(2048) });
+        app.handle_key(key(KeyCode::Char('l')));
+        match &app.modal {
+            Modal::LoadModel { ctx_input, .. } => assert_eq!(ctx_input, "2048"),
+            other => panic!("unexpected modal {other:?}"),
+        }
+    }
+
+    #[test]
+    fn selecting_model_applies_its_saved_profile() {
+        let mut cfg = Config::default();
+        let profile = GenerationSettings {
+            temperature: 0.1,
+            top_k: 7,
+            ..Default::default()
+        };
+        cfg.model_profiles.insert("qwen4".into(), profile);
+
+        let (mut app, _rx) = app_with(cfg);
+        app.models = sample_models();
+        // Start from global defaults, then select the model.
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.active_model.as_deref(), Some("qwen4"));
+        assert!((app.settings.temperature - 0.1).abs() < f64::EPSILON);
+        assert_eq!(app.settings.top_k, 7);
+    }
+
+    #[test]
+    fn save_config_persists_profile_and_load_configs() {
+        let path = config_path_tmp();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(tx, &Config::default(), "test".into(), false, path.clone());
+        app.models = sample_models();
+        app.handle_key(key(KeyCode::Enter)); // active = qwen4
+        app.settings.temperature = 0.3;
+        app.load_configs
+            .insert("qwen4".into(), crate::api::LoadOptions { context_length: Some(1234) });
+
+        app.save_config();
+        let loaded = Config::load_from(&path).unwrap();
+        assert_eq!(loaded.model_profiles["qwen4"].temperature, 0.3);
+        assert_eq!(loaded.load_configs["qwen4"].context_length, Some(1234));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn parse_ctx_rules() {
+        assert_eq!(parse_ctx(""), None);
+        assert_eq!(parse_ctx("  "), None);
+        assert_eq!(parse_ctx("0"), None); // zero is meaningless
+        assert_eq!(parse_ctx("4096"), Some(4096));
+        assert_eq!(parse_ctx("abc"), None);
     }
 }

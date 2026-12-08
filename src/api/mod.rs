@@ -67,6 +67,32 @@ pub struct ModelInfo {
     pub loaded_context_length: Option<u64>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Human-friendly name from `GET /api/v1/models` (`display_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// On-disk size in bytes from the v1 listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+/// Optional load-time configuration for `POST /api/v*/models/load`.
+/// All fields optional; `None` means "server default". Mirrors the LM Studio
+/// v1 API (`context_length`, `eval_batch_size`, `flash_attention`, ...).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LoadOptions {
+    pub context_length: Option<u64>,
+}
+
+impl LoadOptions {
+    /// Build the JSON request body for a load call.
+    pub fn to_body(&self, model: &str) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        map.insert("model".into(), serde_json::json!(model));
+        if let Some(ctx) = self.context_length {
+            map.insert("context_length".into(), serde_json::json!(ctx));
+        }
+        serde_json::Value::Object(map)
+    }
 }
 
 impl ModelInfo {
@@ -199,10 +225,11 @@ pub enum ChatEvent {
 pub trait LmsApi: Send + Sync {
     fn list_models(&self) -> Result<Vec<ModelInfo>, ApiError>;
 
-    /// Load a model by id/path. Servers without this route yield
-    /// `ApiError::Server` with an actionable message.
-    fn load_model(&self, id: &str) -> Result<(), ApiError>;
+    /// Load a model by id/path with optional load-time config (context length, ...).
+    /// Servers without these routes yield `ApiError::Server` with an actionable message.
+    fn load_model(&self, id: &str, opts: &LoadOptions) -> Result<(), ApiError>;
 
+    /// Unload a loaded model instance by its id.
     fn unload_model(&self, id: &str) -> Result<(), ApiError>;
 
     /// Run a chat completion, invoking `on_event` per chunk. Blocks until the
@@ -233,6 +260,8 @@ mod tests {
             max_context_length: Some(1048576),
             loaded_context_length: Some(262144),
             capabilities: vec!["tool_use".into()],
+            display_name: None,
+            size_bytes: None,
         };
         assert!(m.is_loaded());
         assert!(m.is_chat_capable());
@@ -241,6 +270,17 @@ mod tests {
         assert_eq!(emb.state, "");
         assert!(!emb.is_loaded());
         assert!(!emb.is_chat_capable());
+    }
+
+    #[test]
+    fn load_options_body() {
+        let opts = LoadOptions { context_length: Some(4096) };
+        let body = opts.to_body("qwen3.8");
+        assert_eq!(body["model"], "qwen3.8");
+        assert_eq!(body["context_length"], 4096);
+
+        let plain = LoadOptions::default().to_body("m");
+        assert!(plain.get("context_length").is_none());
     }
 
     #[test]
