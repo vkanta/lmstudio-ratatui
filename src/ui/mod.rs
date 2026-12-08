@@ -47,7 +47,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let mut spans = vec![Span::styled(
-        " lmsudio ",
+        " lmstudio-ratatui ",
         Style::new().fg(ACCENT).add_modifier(Modifier::BOLD),
     )];
     for (i, view) in [View::Models, View::Chat, View::Params].into_iter().enumerate() {

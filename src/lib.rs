@@ -1,4 +1,4 @@
-//! lmsudio — an LM Studio-style TUI for remote LM Studio-compatible servers.
+//! lmstudio-ratatui — an LM Studio-style TUI for remote LM Studio-compatible servers.
 //!
 //! The crate is split into a library (API clients, app state machine, UI,
 //! worker) and a thin binary so integration tests can exercise everything.

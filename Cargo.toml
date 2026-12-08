@@ -9,9 +9,8 @@ license = "Apache-2.0"
 name = "lmstudio_ratatui"
 path = "src/lib.rs"
 
-# The user-facing CLI stays `lmsudio`.
 [[bin]]
-name = "lmsudio"
+name = "lmstudio-ratatui"
 path = "src/main.rs"
 
 [dependencies]

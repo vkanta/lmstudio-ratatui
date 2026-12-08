@@ -1,4 +1,4 @@
-# lmsudio
+# lmstudio-ratatui
 
 A terminal (TUI) clone of the LM Studio interface, written in Rust with [ratatui],
 for managing a **remote LM Studio-compatible server**: browse models, load/unload,
@@ -13,10 +13,10 @@ rendering).
 cargo build --release
 
 # against your remote instance
-./target/release/lmsudio --url http://192.168.2.227:1234
+./target/release/lmstudio-ratatui --url http://192.168.2.227:1234
 
 # no server? explore the UI with the built-in demo backend
-./target/release/lmsudio --demo
+./target/release/lmstudio-ratatui --demo
 ```
 
 ## Features
@@ -37,10 +37,10 @@ cargo build --release
 ## CLI
 
 ```
-lmsudio [OPTIONS]
+lmstudio-ratatui [OPTIONS]
     --url, -u <URL>     server base URL (default from config or http://127.0.0.1:1234)
     --api-key <KEY>     bearer token for servers that require auth
-    --config <PATH>     config file (default ~/.config/lmsudio/config.json)
+    --config <PATH>     config file (default ~/.config/lmstudio-ratatui/config.json)
     --demo              run against the built-in mock backend (no server needed)
 ```
 

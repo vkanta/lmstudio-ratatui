@@ -26,14 +26,14 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Default on-disk location: `$XDG_CONFIG_HOME/lmsudio/config.json` or
-    /// `~/.config/lmsudio/config.json`.
+    /// Default on-disk location: `$XDG_CONFIG_HOME/lmstudio-ratatui/config.json` or
+    /// `~/.config/lmstudio-ratatui/config.json`.
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("lmsudio").join("config.json")
+        base.join("lmstudio-ratatui").join("config.json")
     }
 
     /// Load from an explicit path; a missing file yields defaults (not an error).
@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn roundtrip_through_disk() {
-        let dir = std::env::temp_dir().join(format!("lmsudio-cfg-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lmstudio-ratatui-cfg-test-{}", std::process::id()));
         let path = dir.join("config.json");
         let mut cfg = Config {
             base_url: "http://example:1234".into(),
@@ -82,13 +82,13 @@ mod tests {
 
     #[test]
     fn missing_file_is_defaults() {
-        let cfg = Config::load_from(Path::new("/nonexistent/lmsudio/config.json")).unwrap();
+        let cfg = Config::load_from(Path::new("/nonexistent/lmstudio-ratatui/config.json")).unwrap();
         assert_eq!(cfg.base_url, "http://127.0.0.1:1234");
     }
 
     #[test]
     fn partial_json_fills_defaults() {
-        let dir = std::env::temp_dir().join(format!("lmsudio-cfg-partial-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lmstudio-ratatui-cfg-partial-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         fs::write(&path, r#"{"base_url":"http://x:1"}"#).unwrap();

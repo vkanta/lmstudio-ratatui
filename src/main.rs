@@ -1,4 +1,4 @@
-//! lmsudio — an LM Studio-style TUI for remote LM Studio-compatible servers.
+//! lmstudio-ratatui — an LM Studio-style TUI for remote LM Studio-compatible servers.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -54,12 +54,12 @@ fn parse_args() -> Result<Args, String> {
 
 fn print_usage() {
     println!(
-        "lmsudio — LM Studio-style TUI for remote servers\n\n\
-         USAGE:\n    lmsudio [OPTIONS]\n\n\
+        "lmstudio-ratatui — LM Studio-style TUI for remote servers\n\n\
+         USAGE:\n    lmstudio-ratatui [OPTIONS]\n\n\
          OPTIONS:\n\
          \x20   --url, -u <URL>     server base URL (default from config or http://127.0.0.1:1234)\n\
          \x20   --api-key <KEY>     bearer token for servers that require auth\n\
-         \x20   --config <PATH>     config file (default ~/.config/lmsudio/config.json)\n\
+         \x20   --config <PATH>     config file (default ~/.config/lmstudio-ratatui/config.json)\n\
          \x20   --demo              run against the built-in mock backend (no server needed)\n\
          \x20   -h, --help          print this help\n\n\
          KEYS: 1/2/3 views · ? help · see the in-app help for all bindings."
@@ -70,7 +70,7 @@ fn main() {
     if let Err(e) = run() {
         // Terminal may already be restored by the panic hook; best effort.
         restore_terminal();
-        eprintln!("lmsudio: {e}");
+        eprintln!("lmstudio-ratatui: {e}");
         std::process::exit(1);
     }
 }

@@ -51,7 +51,7 @@ pub fn spawn(backend: Arc<dyn LmsApi>) -> (Sender<Command>, Receiver<Event>, std
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (ev_tx, ev_rx) = mpsc::channel();
     let handle = std::thread::Builder::new()
-        .name("lmsudio-api".into())
+        .name("lmstudio-ratatui-api".into())
         .spawn(move || run(backend, cmd_rx, ev_tx))
         .expect("spawn api thread");
     (cmd_tx, ev_rx, handle)
