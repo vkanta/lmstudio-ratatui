@@ -1,0 +1,32 @@
+# start-qwen.sample — template for launching the qwen models behind your
+# LM Studio-compatible server (llmster) at 192.168.2.227:1234.
+#
+# Copy to start-qwen.sh, fill in MODEL_PATH / GGUF path and tune CTX_SIZE,
+# then chmod +x start-qwen.sh && ./start-qwen.sh
+#
+# Context-length facts (queried live from the server's /api/v0/models):
+#   qwen4                             max context: 1,048,576 tokens (currently loaded with 262,144)
+#   qwen3.8                           max context:   262,144 tokens
+#   text-embedding-nomic-embed-text-v1.5  max context:     2,048 tokens
+#
+# Choose CTX_SIZE <= the model's max above. Bigger = more memory (KV cache grows
+# roughly linearly with context length); smaller = faster load and less RAM/VRAM.
+
+#!/usr/bin/env bash
+set -euo pipefail
+
+HOST=0.0.0.0          # listen on all interfaces so the TUI can reach it from other machines
+PORT=1234
+MODEL_PATH="$HOME/models/qwen3.8.Q4_K_XL.gguf"   # <-- your GGUF file
+CTX_SIZE=262144        # qwen3.8 max is 262144; for qwen4 you may go up to 1048576
+N_GPU_LAYERS=-1        # -1 = offload all layers to GPU (use e.g. 24 for partial)
+PARALLEL=4             # concurrent request slots
+
+exec llama-server \
+    --model "$MODEL_PATH" \
+    --host "$HOST" \
+    --port "$PORT" \
+    --ctx-size "$CTX_SIZE" \
+    --n-gpu-layers "$N_GPU_LAYERS" \
+    --parallel "$PARALLEL" \
+    --jinja
