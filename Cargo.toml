@@ -3,7 +3,7 @@ name = "lmsudio"
 version = "0.1.0"
 edition = "2021"
 description = "A ratatui TUI clone of the LM Studio interface for remote LM Studio-compatible servers"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
 ratatui = "0.29"
